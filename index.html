@@ -399,6 +399,34 @@
             const { days, firstDay, month, year } = getDaysInMonth(currentDate);
             const [selectedDay, setSelectedDay] = useState(null); 
             const [selectedSlot, setSelectedSlot] = useState(null); 
+            // Estado del formulario en el padre: así no se pierde si el calendario se vuelve a renderizar
+            // (actualizaciones de Firestore, toasts, checkbox de feriado, etc.)
+            const [form, setForm] = useState(null);
+            const [notaTexto, setNotaTexto] = useState('');
+            const abrirEdicion = (day, slotKey = null) => {
+                const fStr = toLocalDateStr(year, month, day);
+                const dd = { estado: 'VACANTE', tipoPago: 'SISTEMA' };
+                const g = guardias[fStr] || {};
+                setForm({ dia1: g.dia1 || {...dd}, dia2: g.dia2 || {...dd}, noche1: g.noche1 || {...dd}, noche2: g.noche2 || {...dd} });
+                setNotaTexto(notas[fStr]?.texto || '');
+                setSelectedSlot(slotKey);
+                setSelectedDay(day);
+            };
+            useEffect(() => {
+                if (!selectedDay) return;
+                const fn = (e) => { if (e.key === 'Escape') setSelectedDay(null); };
+                window.addEventListener('keydown', fn);
+                return () => window.removeEventListener('keydown', fn);
+            }, [selectedDay]);
+            useEffect(() => {
+                if (!selectedDay || !selectedSlot) return;
+                const t = setTimeout(() => {
+                    const sels = document.querySelectorAll(`[data-slot="${selectedSlot}"] select`);
+                    const el = sels.length > 1 ? sels[1] : sels[0];
+                    if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); }
+                }, 0);
+                return () => clearTimeout(t);
+            }, [selectedDay, selectedSlot]);
             const mesNombre = currentDate.toLocaleString('es-ES', { month: 'long', year: 'numeric' });
             const firstDayVisual = (firstDay + 6) % 7;
             const today = new Date();
@@ -491,27 +519,9 @@
                 dbBatchGuardias(nuevas);
                 showToast(`Se completaron ${count} días.`);
             };
-            const EditGuardiaModal = () => {
-                if (!selectedDay) return null;
-                useEffect(() => {
-                    const fn = (e) => { if (e.key === 'Escape') setSelectedDay(null); };
-                    window.addEventListener('keydown', fn);
-                    return () => window.removeEventListener('keydown', fn);
-                }, []);
-                useEffect(() => {
-                    if (!selectedSlot) return;
-                    const t = setTimeout(() => {
-                        const sels = document.querySelectorAll(`[data-slot="${selectedSlot}"] select`);
-                        const el = sels.length > 1 ? sels[1] : sels[0];
-                        if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); }
-                    }, 0);
-                    return () => clearTimeout(t);
-                }, []);
-                const fechaStr = new Date(year, month, selectedDay).toISOString().split('T')[0].slice(0, 10);
-                const defaultDia = { estado: 'VACANTE', tipoPago: 'SISTEMA' };
-                const guardiaActual = guardias[fechaStr] || { dia1: {...defaultDia}, dia2: {...defaultDia}, noche1: {...defaultDia}, noche2: {...defaultDia} };
-                const [form, setForm] = useState(guardiaActual);
-                const [notaTexto, setNotaTexto] = useState(notas[fechaStr]?.texto || '');
+            const renderEditGuardiaModal = () => {
+                if (!selectedDay || !form) return null;
+                const fechaStr = toLocalDateStr(year, month, selectedDay);
                 
                 const SlotForm = ({ label, slotKey, tone, slotData, onChangeSlot }) => {
                     const data = slotData || { estado: 'VACANTE', tipoPago: 'SISTEMA' };
@@ -550,7 +560,7 @@
                     );
                 };
                 const esFeriadoActual = feriados.includes(fechaStr);
-                return (<div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto"><div className="bg-white dark:bg-gray-800 border dark:border-gray-700 text-gray-900 dark:text-gray-100 rounded p-4 w-full max-w-3xl"><h3 className="font-bold mb-4">Editar Guardia del {formatDate(selectedDay, month, year)}{esFeriadoActual && <span className="ml-2 text-xs bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-900/50 rounded px-2 py-0.5 font-bold">FERIADO — SADOFE</span>}</h3><div className="grid grid-cols-2 gap-4"><div className="rounded-lg p-3 bg-orange-100/70 dark:bg-orange-950/30 border-2 border-orange-300 dark:border-orange-900/60"><h4 className="font-bold text-orange-600 dark:text-orange-400 mb-2">☀️ Día</h4><SlotForm label="M1" slotKey="dia1" tone="dia" slotData={form.dia1} onChangeSlot={d=>setForm({...form, dia1:d})}/><SlotForm label="M2" slotKey="dia2" tone="dia" slotData={form.dia2} onChangeSlot={d=>setForm({...form, dia2:d})}/></div><div className="rounded-lg p-3 bg-indigo-100/70 dark:bg-indigo-950/40 border-2 border-indigo-300 dark:border-indigo-900/60"><h4 className="font-bold text-indigo-600 dark:text-indigo-400 mb-2">🌙 Noche</h4><SlotForm label="M1" slotKey="noche1" tone="noche" slotData={form.noche1} onChangeSlot={d=>setForm({...form, noche1:d})}/><SlotForm label="M2" slotKey="noche2" tone="noche" slotData={form.noche2} onChangeSlot={d=>setForm({...form, noche2:d})}/></div></div><div className="mt-3 border-t dark:border-gray-700 pt-3"><label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Nota del día</label><textarea className="w-full border rounded p-2 text-sm resize-none dark:border-gray-700" rows="2" placeholder="Feriado, aviso especial..." value={notaTexto} onChange={e => setNotaTexto(e.target.value)} /></div><div className="mt-2 flex items-center gap-2 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded px-3 py-2"><input type="checkbox" id="chk-feriado" checked={esFeriadoActual} onChange={async e => { if(e.target.checked) await dbAgregarFeriado(fechaStr); else await dbBorrarFeriado(fechaStr); }} /><label htmlFor="chk-feriado" className="text-sm font-bold text-amber-700 dark:text-amber-300 cursor-pointer">Marcar como Feriado (se liquida como SADOFE)</label></div><div className="flex justify-end gap-2 mt-4"><Button onClick={()=>setSelectedDay(null)} variant="secondary">Cancelar</Button><Button onClick={async ()=>{ await dbGuardarGuardia(fechaStr, form); await dbGuardarNota(fechaStr, notaTexto); setSelectedDay(null); showToast('Guardia guardada.'); }}>Guardar</Button></div></div></div>);
+                return (<div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 overflow-y-auto"><div className="bg-white dark:bg-gray-800 border dark:border-gray-700 text-gray-900 dark:text-gray-100 rounded p-4 w-full max-w-3xl"><h3 className="font-bold mb-4">Editar Guardia del {formatDate(selectedDay, month, year)}{esFeriadoActual && <span className="ml-2 text-xs bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-900/50 rounded px-2 py-0.5 font-bold">FERIADO — SADOFE</span>}</h3><div className="grid grid-cols-2 gap-4"><div className="rounded-lg p-3 bg-orange-100/70 dark:bg-orange-950/30 border-2 border-orange-300 dark:border-orange-900/60"><h4 className="font-bold text-orange-600 dark:text-orange-400 mb-2">☀️ Día</h4>{SlotForm({ label: "M1", slotKey: "dia1", tone: "dia", slotData: form.dia1, onChangeSlot: d=>setForm(f=>({...f, dia1:d})) })}{SlotForm({ label: "M2", slotKey: "dia2", tone: "dia", slotData: form.dia2, onChangeSlot: d=>setForm(f=>({...f, dia2:d})) })}</div><div className="rounded-lg p-3 bg-indigo-100/70 dark:bg-indigo-950/40 border-2 border-indigo-300 dark:border-indigo-900/60"><h4 className="font-bold text-indigo-600 dark:text-indigo-400 mb-2">🌙 Noche</h4>{SlotForm({ label: "M1", slotKey: "noche1", tone: "noche", slotData: form.noche1, onChangeSlot: d=>setForm(f=>({...f, noche1:d})) })}{SlotForm({ label: "M2", slotKey: "noche2", tone: "noche", slotData: form.noche2, onChangeSlot: d=>setForm(f=>({...f, noche2:d})) })}</div></div><div className="mt-3 border-t dark:border-gray-700 pt-3"><label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">Nota del día</label><textarea className="w-full border rounded p-2 text-sm resize-none dark:border-gray-700" rows="2" placeholder="Feriado, aviso especial..." value={notaTexto} onChange={e => setNotaTexto(e.target.value)} /></div><div className="mt-2 flex items-center gap-2 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded px-3 py-2"><input type="checkbox" id="chk-feriado" checked={esFeriadoActual} onChange={async e => { if(e.target.checked) await dbAgregarFeriado(fechaStr); else await dbBorrarFeriado(fechaStr); }} /><label htmlFor="chk-feriado" className="text-sm font-bold text-amber-700 dark:text-amber-300 cursor-pointer">Marcar como Feriado (se liquida como SADOFE)</label></div><div className="flex justify-end gap-2 mt-4"><Button onClick={()=>setSelectedDay(null)} variant="secondary">Cancelar</Button><Button onClick={async ()=>{ await dbGuardarGuardia(fechaStr, form); await dbGuardarNota(fechaStr, notaTexto); setSelectedDay(null); showToast('Guardia guardada.'); }}>Guardar</Button></div></div></div>);
             };
             
             const renderCell = (day) => {
@@ -575,7 +585,7 @@
                     
                     // 1. Caso VACANTE (No cubierta)
                     const slotKeys = ['dia1','dia2','noche1','noche2'];
-                    const abrirSlot = (e) => { e.stopPropagation(); setSelectedSlot(slotKeys[index]); setSelectedDay(day); };
+                    const abrirSlot = (e) => { e.stopPropagation(); abrirEdicion(day, slotKeys[index]); };
                     if (isEmpty) return (<div key={index} onClick={abrirSlot} className="flex-1 bg-red-100 dark:bg-red-950/40 border border-red-300 dark:border-red-900/50 text-red-600 dark:text-red-400 text-xs font-bold flex items-center justify-center rounded-sm">VACANTE</div>);
                     
                     const m = medicos.find(x => String(x.id) === String(slot.data.medicoId));
@@ -769,7 +779,7 @@
                                     return (
                                     <div
                                         key={d}
-                                        onClick={()=>{ setSelectedSlot(null); setSelectedDay(d); }}
+                                        onClick={()=>abrirEdicion(d)}
                                         className={`h-48 border dark:border-gray-700 rounded bg-white dark:bg-gray-800 relative hover:shadow cursor-pointer flex flex-col ${isToday(d) ? 'ring-4 ring-blue-500 ring-inset bg-blue-50 dark:bg-blue-950/30' : esFeriado_d ? 'border-amber-300 dark:border-amber-500/50' : ''}`}
                                     >
                                         <div className={`flex justify-between items-center text-sm font-bold p-1 border-b dark:border-gray-700 ${isToday(d) ? 'bg-blue-200 text-blue-800 dark:bg-blue-900 dark:text-blue-200' : esFeriado_d ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300' : 'bg-gray-50 dark:bg-gray-900'}`}>
@@ -787,7 +797,7 @@
                     </div>
                     {/* Nueva Leyenda de Colores */}
                     <ColorLegend />
-                    {selectedDay && <EditGuardiaModal />}
+                    {selectedDay && renderEditGuardiaModal()}
                     {showPlantillaModal && <PlantillaModal />}
                 </div>
             );
