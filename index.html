@@ -294,6 +294,28 @@
         const toLocalDateStr = (year, month, day) =>
   `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
+        // Plantilla "solo rellenar vacíos": completa turno por turno.
+        // Un turno está vacío si no existe, está VACANTE o no tiene médico (igual que en el calendario).
+        // Devuelve el día con los turnos vacíos completados con la plantilla, y cuántos turnos cambió.
+        const SLOT_KEYS_GUARDIA = ['dia1', 'dia2', 'noche1', 'noche2'];
+        const turnoVacio = (slot) => !slot || slot.estado === 'VACANTE' || !slot.medicoId;
+        const completarDiaConPlantilla = (existente, plantillaDia) => {
+            if (!plantillaDia) return { dia: existente, cambios: 0 };
+            if (!existente) {
+                const cambios = SLOT_KEYS_GUARDIA.filter(k => plantillaDia[k] && !turnoVacio(plantillaDia[k])).length;
+                return { dia: plantillaDia, cambios };
+            }
+            const dia = { ...existente };
+            let cambios = 0;
+            SLOT_KEYS_GUARDIA.forEach(k => {
+                const tSlot = plantillaDia[k];
+                if (!tSlot || !turnoVacio(existente[k])) return; // turno ya cargado: se respeta
+                if (!turnoVacio(tSlot)) { dia[k] = { ...tSlot }; cambios++; }
+                else if (!existente[k]) { dia[k] = { ...tSlot }; } // completa la estructura sin contar como cambio
+            });
+            return { dia, cambios };
+        };
+
         const estaDeLicencia = (medicoId, fechaStr) => licencias.some(lic => String(lic.medicoId) === String(medicoId) && fechaStr >= lic.desde && fechaStr <= lic.hasta);
         const obtenerDetalleLicencia = (medicoId, fechaStr) =>
   licencias.find(
@@ -467,14 +489,21 @@
                 const diasEnMes = new Date(tYear, tMonthNum, 0).getDate();
                 const mesNombreTarget = new Date(tYear, tMonthIdx, 1).toLocaleString('es-ES', { month: 'long', year: 'numeric' });
                 const nuevas = {};
+                let turnosCompletados = 0;
                 for (let d = 1; d <= diasEnMes; d++) {
                     const fStr = toLocalDateStr(tYear, tMonthIdx, d);
-                    if (soloVacios && guardias[fStr]) continue;
                     const tDay = plantilla[new Date(tYear, tMonthIdx, d).getDay()];
-                    if (tDay) nuevas[fStr] = tDay;
+                    if (!tDay) continue;
+                    if (soloVacios) {
+                        // Turno por turno: solo se completan los turnos vacíos; los ya cargados no se tocan.
+                        const { dia, cambios } = completarDiaConPlantilla(guardias[fStr], tDay);
+                        if (cambios > 0) { nuevas[fStr] = dia; turnosCompletados += cambios; }
+                    } else {
+                        nuevas[fStr] = tDay;
+                    }
                 }
-                if (Object.keys(nuevas).length === 0) { showToast(`No hay días para completar en ${mesNombreTarget}.`, 'info'); setShowPlantillaModal(false); return; }
-                const accion = soloVacios ? `rellenar ${Object.keys(nuevas).length} días vacíos` : `sobrescribir los ${Object.keys(nuevas).length} días`;
+                if (Object.keys(nuevas).length === 0) { showToast(soloVacios ? `No hay turnos vacíos para completar en ${mesNombreTarget}.` : `No hay días para completar en ${mesNombreTarget}.`, 'info'); setShowPlantillaModal(false); return; }
+                const accion = soloVacios ? `rellenar ${turnosCompletados} turnos vacíos en ${Object.keys(nuevas).length} días` : `sobrescribir los ${Object.keys(nuevas).length} días`;
                 if (!confirm(`¿Confirmar ${accion} de ${mesNombreTarget}?`)) return;
                 await dbBatchGuardias(nuevas);
                 showToast(`Plantilla aplicada en ${mesNombreTarget}.`);
@@ -496,7 +525,7 @@
                             <input type="month" className="border dark:border-gray-700 rounded px-3 py-2 w-full text-gray-800 dark:text-gray-100" value={plantillaTarget} onChange={e => setPlantillaTarget(e.target.value)} />
                         </div>
                         <div className="flex flex-col gap-2 pt-2">
-                            <Button onClick={() => ejecutarAplicarPlantilla(true)} variant="primary">Solo rellenar días vacíos</Button>
+                            <Button onClick={() => ejecutarAplicarPlantilla(true)} variant="primary">Solo rellenar turnos vacíos</Button>
                             <Button onClick={() => ejecutarAplicarPlantilla(false)} variant="warning">Sobrescribir todo el mes</Button>
                             <Button onClick={() => setShowPlantillaModal(false)} variant="secondary">Cancelar</Button>
                         </div>
